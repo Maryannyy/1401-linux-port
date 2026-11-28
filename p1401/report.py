@@ -261,6 +261,44 @@ def _field_gaps(report, notes):
             del report["SD Controller"][name]
             notes.append(f"SD Controller: {name!r} has no device ID in this report - left out (macOS has no driver for a "
                          "generic card reader; a USB card reader works)")
+    # Linux DRM sysfs reports connector types like "HDMI-A", "DP-1", "DVI-D", "eDP-1";
+    # OpCore-Simplify's validator accepts only VGA|DVI|HDMI|LVDS|DP|eDP|Internal|Uninitialized.
+    _VALID_CONNECTORS = {"VGA", "DVI", "HDMI", "LVDS", "DP", "eDP", "Internal", "Uninitialized"}
+    for mon_name, mon_props in (report.get("Monitor") or {}).items():
+        if not isinstance(mon_props, dict):
+            continue
+        ct = str(mon_props.get("Connector Type") or "").strip()
+        if ct and ct not in _VALID_CONNECTORS:
+            up = ct.upper()
+            if up.startswith("HDMI"):
+                mapped = "HDMI"
+            elif up.startswith("EDP"):
+                mapped = "eDP"
+            elif up.startswith("DP") or "DISPLAYPORT" in up:
+                mapped = "DP"
+            elif up.startswith("DVI"):
+                mapped = "DVI"
+            elif up.startswith("VGA"):
+                mapped = "VGA"
+            elif up.startswith("LVDS"):
+                mapped = "LVDS"
+            elif up.startswith(("DSI", "VIRTUAL", "WRITEBACK")):
+                mapped = "Internal"
+            else:
+                mapped = "Uninitialized"
+            mon_props["Connector Type"] = mapped
+            notes.append(f"Monitor: {mon_name!r} connector {ct!r} mapped to {mapped!r}")
+    # Linux sysfs ACPI device paths include root-scope objects like "\\AOD_" or "\\HPET";
+    # OpCore-Simplify's validator requires "\\_SB.<node>..." and treats ACPI Path as optional.
+    _SB_ACPI = re.compile(r"^[\\]?_SB(\.[A-Z0-9_]+)+$")
+    for sec in ("GPU", "Network", "USB Controllers", "Storage Controllers", "SD Controller", "System Devices"):
+        for dev_name, dev_props in (report.get(sec) or {}).items():
+            if not isinstance(dev_props, dict):
+                continue
+            ap = dev_props.get("ACPI Path")
+            if isinstance(ap, str) and not _SB_ACPI.fullmatch(ap):
+                del dev_props["ACPI Path"]
+                notes.append(f"{sec}: {dev_name!r} non-_SB ACPI Path {ap!r} omitted")
     # The USB controller's bus is PCI whenever it has a PCI path; a missing Bus Type is a gap in the scan, not a different bus.
     for name, props in (report.get("USB Controllers") or {}).items():
         if isinstance(props, dict) and not props.get("Bus Type"):
