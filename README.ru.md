@@ -23,7 +23,10 @@
 
 ## Установка
 
+Склонируйте репозиторий (или скачайте [ZIP](https://github.com/Maryannyy/1401-linux-port/archive/refs/heads/main.zip) / [TAR.GZ](https://github.com/Maryannyy/1401-linux-port/archive/refs/heads/main.tar.gz)):
+
 ```bash
+git clone https://github.com/Maryannyy/1401-linux-port.git ~/1401-linux
 cd ~/1401-linux
 ./install.sh
 ```
