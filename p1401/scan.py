@@ -276,9 +276,55 @@ def _storage_drives_section(rows):
     return section
 
 
+def _collect_storage_drives_linux():
+    """Linux: read physical disks via lsblk -J and map them to the same row schema _storage_drives_section expects."""
+    try:
+        out = subprocess.run(
+            ["lsblk", "-J", "-b", "-o", "NAME,MODEL,TRAN,TYPE,SIZE,ROTA,MOUNTPOINTS"],
+            capture_output=True, text=True, timeout=15,
+        ).stdout.strip()
+        if not out:
+            return []
+        data = json.loads(out)
+        rows = []
+
+        def _has_system_mount(node):
+            mps = node.get("mountpoints") or ([node["mountpoint"]] if node.get("mountpoint") else [])
+            if any(mp in ("/", "/boot", "/boot/efi") for mp in mps if mp):
+                return True
+            return any(_has_system_mount(c) for c in (node.get("children") or []))
+
+        for idx, dev in enumerate(data.get("blockdevices") or []):
+            if dev.get("type") != "disk":
+                continue
+            dev_name = (dev.get("name") or "").strip()
+            if dev_name.startswith(("zram", "loop", "sr", "ram")):
+                continue
+            model = (dev.get("model") or dev_name or "").strip()
+            if not model:
+                continue
+            tran = (dev.get("tran") or "").strip().upper() or "Unknown"
+            media = "HDD" if dev.get("rota") else "SSD"
+            is_sys = _has_system_mount(dev)
+            rows.append({
+                "Number": idx,
+                "Model": model,
+                "BusType": tran,
+                "MediaType": media,
+                "Size": int(dev.get("size") or 0),
+                "IsBoot": is_sys,
+                "IsSystem": is_sys,
+            })
+        return rows
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def collect_storage_drives():
-    """Windows only: the installed drives and their models, via PowerShell Get-Disk (FriendlyName is the model, BusType
-    tells USB from internal). Fail-safe: any error returns no rows, so the scan is never held up by this extra read."""
+    """Collect installed drives and their models (PowerShell Get-Disk on Windows, lsblk on Linux).
+    Fail-safe: any error returns no rows, so the scan is never held up by this extra read."""
+    if platform.system() == "Linux":
+        return _collect_storage_drives_linux()
     if platform.system() != "Windows":
         return []
     try:
@@ -316,6 +362,44 @@ def _add_storage_drives(out_dir):
         return
 
 
+def _dump_linux_acpi(acpi_dir):
+    """Dump /sys/firmware/acpi/tables to acpi_dir/*.aml with at most one privilege prompt."""
+    import shutil  # noqa: PLC0415
+    src_root = "/sys/firmware/acpi/tables"
+    if not os.path.isdir(src_root):
+        raise ScanError(f"ACPI sysfs directory not found: {src_root}")
+    os.makedirs(acpi_dir, exist_ok=True)
+    if os.geteuid() == 0:
+        for dirpath, _, filenames in os.walk(src_root):
+            rel_dir = os.path.relpath(dirpath, src_root)
+            for fn in filenames:
+                src = os.path.join(dirpath, fn)
+                dst_dir = acpi_dir if rel_dir == "." else os.path.join(acpi_dir, rel_dir)
+                os.makedirs(dst_dir, exist_ok=True)
+                shutil.copy2(src, os.path.join(dst_dir, fn.upper() + ".aml"))
+        return
+
+    uid, gid = os.getuid(), os.getgid()
+    script = (
+        f'set -e; SRC="{src_root}"; DST="{acpi_dir}"; '
+        'mkdir -p "$DST"; '
+        'find "$SRC" -type f | while IFS= read -r f; do '
+        'rel="${f#$SRC/}"; '
+        'base="$(basename "$rel" | tr "[:lower:]" "[:upper:]")"; '
+        'sub="$(dirname "$rel")"; '
+        'if [ "$sub" = "." ]; then out="$DST/${base}.aml"; '
+        'else mkdir -p "$DST/$sub"; out="$DST/$sub/${base}.aml"; fi; '
+        'cp "$f" "$out"; '
+        'done; '
+        f'chown -R {uid}:{gid} "$DST"'
+    )
+    use_pkexec = (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("pkexec")
+    cmd = ["pkexec", "sh", "-c", script] if use_pkexec else ["sudo", "sh", "-c", script]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if res.returncode != 0:
+        raise ScanError(f"Failed to dump ACPI tables ({cmd[0]} exit {res.returncode}): {(res.stderr or res.stdout).strip()}")
+
+
 def _sniffer_body(out_dir, token):
     sys.path.insert(0, SNIFFER)
     import HardwareSniffer  # noqa: PLC0415 - only importable with SNIFFER on the path, in this process only
@@ -335,8 +419,11 @@ def _sniffer_body(out_dir, token):
         scan_evidence.save_partial(out_dir, token, getattr(h.hardware_info, "result", {}))
     h.export_hardware_report()
     _add_storage_drives(out_dir)  # record drive models so a "no disk" report can name the exact SSD
-    h.dump_acpi_tables()
     acpi = os.path.join(out_dir, "ACPI")
+    if platform.system() == "Linux":
+        _dump_linux_acpi(acpi)
+    else:
+        h.dump_acpi_tables()
     if platform.system() == "Windows":
         for note in windows_tables(acpi):   # anything acpidump missed (FACP, MCFG, ...), straight from Windows
             print(note)
