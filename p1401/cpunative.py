@@ -49,20 +49,28 @@ def validate(payload):
 
 def cpu_native():
     """Called only in the disposable Job-contained capture worker, using the adjacent packaged helper and pin."""
-    if sys.platform != 'win32': raise dm.ObservationUnavailable('CPUID helper requires Windows')
-    if not job_guard.ready(): raise dm.ObservationUnavailable('CPUID helper containment unavailable; not started')
+    if sys.platform not in ('win32', 'linux'): raise dm.ObservationUnavailable('CPUID helper requires Windows or Linux')
+    if sys.platform == 'win32' and not job_guard.ready(): raise dm.ObservationUnavailable('CPUID helper containment unavailable; not started')
     root = Path(__file__).resolve().parent.parent / 'bin'
-    executable, pin = root / 'nm_cpuinfo.exe', root / 'cpu-helper.json'
+    exe_name = 'nm_cpuinfo.exe' if sys.platform == 'win32' else 'nm_cpuinfo'
+    executable, pin = root / exe_name, root / 'cpu-helper.json'
     try:
         if pin.is_symlink() or not pin.is_file() or pin.stat().st_size > 4096: raise ValueError('missing bounded pin')
         metadata = json.loads(pin.read_bytes())
         expected = metadata.get('sha256')
         if metadata.get('schema') != 'nullmoth-cpu-helper/1' or not isinstance(expected,str) or not re.fullmatch('[0-9a-f]{64}',expected): raise ValueError('invalid pin')
         if not executable.is_file() or not 0 < executable.stat().st_size <= 4 * 1024 * 1024: raise ValueError('missing bounded executable')
-        with hwcapture._system_file(str(executable)):
+        if sys.platform == 'win32':
+            with hwcapture._system_file(str(executable)):
+                with executable.open('rb') as stream: digest = hashlib.file_digest(stream,'sha256').hexdigest()
+                if digest != expected: raise ValueError('hash mismatch')
+                data, code, reason = job_guard.run_bounded([str(executable)], timeout=STAGE_TIMEOUT, maximum=MAX_OUTPUT)
+        else:
+            import subprocess  # noqa: PLC0415
             with executable.open('rb') as stream: digest = hashlib.file_digest(stream,'sha256').hexdigest()
             if digest != expected: raise ValueError('hash mismatch')
-            data, code, reason = job_guard.run_bounded([str(executable)], timeout=STAGE_TIMEOUT, maximum=MAX_OUTPUT)
+            proc = subprocess.run([str(executable)], capture_output=True, timeout=STAGE_TIMEOUT)
+            data, code, reason = proc.stdout[:MAX_OUTPUT + 1], proc.returncode, ('output limit' if len(proc.stdout) > MAX_OUTPUT else None)
         if reason: raise dm.ObservationUnavailable(reason)
         if code: raise dm.ObservationUnavailable('CPUID helper failed (exit %d)' % code)
         payload = json.loads(data)
