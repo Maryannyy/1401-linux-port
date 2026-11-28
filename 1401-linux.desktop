@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=1401 for Linux
+Comment=OpenCore EFI builder and bootable macOS USB creator
+Comment[ru]=Подготовка OpenCore EFI и загрузочной USB-флешки macOS
+Exec=__APP_DIR__/run.sh
+Path=__APP_DIR__
+Icon=__APP_DIR__/linux_app/icon.svg
+Terminal=false
+Categories=Utility;System;
