@@ -1,65 +1,49 @@
-# 1401
+# 1401 for Linux
 
-Install macOS on the PC you already own: the reverse of Boot Camp. 1401 runs on Windows, checks your hardware, builds
-an OpenCore setup for it and writes a macOS install stick. It is free and open source.
+[Русская версия](README.ru.md)
 
-- Download: [releases page](https://github.com/nullmoth/1401/releases) (`1401-Windows-<version>.zip`)
-- Changes: [CHANGELOG.md](CHANGELOG.md)
-- Problems: [troubleshooting](docs/TROUBLESHOOTING.md)
-- How it works: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)
-- NVIDIA driver for macOS: [nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)
+A Linux port of [nullmoth/1401](https://github.com/nullmoth/1401) (based on **v3.1**) with a native **PyQt6** graphical interface (English & Russian).
 
-1401 has been tested end to end on a small number of PCs, so expect problems on others. If it doesn't work on yours,
-the [OpenCore Install Guide](https://dortania.github.io/OpenCore-Install-Guide/) covers setting OpenCore up by hand.
+1401 inspects your PC's hardware, builds a tailored OpenCore EFI using OpCore-Simplify + 1401's rules, validates it with `ocvalidate`, generates a board-specific BIOS setup guide, and creates a bootable macOS Recovery USB stick directly from Apple's servers.
 
-## Using it
+## Features
 
-1. Unzip the release and keep the `1401` folder together. Run `1401.exe` as administrator (it reads the hardware and
-   writes the stick).
-2. Click Check this PC, Build the Mac setup, read Your BIOS steps, then Create the macOS stick. You need a USB stick of
-   4 GB or more that can be erased, and an internet connection.
-3. Restart, change the BIOS settings 1401 showed you, boot the stick and pick the macOS installer in the OpenCore menu.
-   In Disk Utility, erase only the partition or disk meant for macOS (APFS), never a disk with Windows or data you
-   want to keep. Then choose Reinstall macOS; the rest of macOS downloads from Apple.
-4. With an NVIDIA card (GTX 16 or newer): once macOS is running, open the `NullMoth` folder on the stick and run
-   1401.app, or download `1401-Mac-<version>.dmg` from the driver's releases page. It installs the driver and updates
-   the OpenCore settings on the stick. Keep the stick plugged in: OpenCore on it is what starts macOS.
+- **Bilingual UI (English / Russian)** with live switching and Dark / Light themes via the **⚙ Settings** button.
+- **Step 1 — Check PC:** Scans hardware via `sysfs` / `Hardware-Sniffer` and dumps `/sys/firmware/acpi/tables` with a single `pkexec` prompt.
+- **Step 2 — Build OpenCore EFI:** Runs `p1401.engine` in an isolated subprocess, applies 1401 rules, and verifies the result with `ocvalidate.linux`.
+- **Step 3 — BIOS Guide:** Generates a personalized HTML BIOS setup guide and opens it in your default browser.
+- **Step 4 — Create USB Stick:** Lists USB drives only (`lsblk`), blocks system/OS/read-only drives, partitions GPT + FAT32 (`parted`, `mkfs.vfat`), downloads & verifies macOS Recovery (`BaseSystem.dmg` + chunklist), and copies `EFI/`.
+- **Settings (⚙):** Language (`English` / `Русский`), Theme (`Dark` / `Light`), Allow large USB drives (`> 256 GiB`), Experimental drivers (`AMD RDNA 4`, `MediaTek Wi-Fi`), Auto-open EFI folder after build, and Clear scan/build cache.
 
-5. Something went wrong? If the build fails, 1401 shows why and sends the log to nullmothsystems.com after telling you
-   (Cancel keeps it on your PC). If macOS does not start from the stick, boot back into Windows, plug the stick in and open
-   1401, or click **Scan for logs and send them**: the stick holds OpenCore's and macOS's startup logs and 1401 sends them.
-   Quote the report ID it shows when you ask for help.
+## Requirements
 
-## What 1401 changes compared with the engine it builds on
+- **Python 3.12+** with `PyQt6` and `certifi`
+- System tools: `lsblk`, `parted`, `mkfs.vfat` (`dosfstools`), `pkexec` (or `sudo`)
+- Optional: `gcc` (only needed to rebuild `bin/nm_cpuinfo`)
 
-1401 builds with [OpCore-Simplify](https://github.com/lzhoang2801/OpCore-Simplify) and then applies its own rules.
-Every rule that fires is recorded in the build result.
-
-| Rule | What it does |
-|---|---|
-| `sip-minimal` | SIP stays on unless a chosen feature needs it lowered, and then only as far as that feature needs |
-| `tahoe-weg-amd`, `tahoe-weg-args` | macOS 26 with an AMD card: WhateverGreen removed (it panics on 26), its boot arguments stripped |
-| `tahoe-intel-bt` | macOS 26 with Intel Bluetooth: `-ibtcompatbeta` |
-| `arrow-lake-ctr`, `arrow-lake-ctrsmt` | Core Ultra 200 (Arrow Lake): CpuTopologyRebuild and `ctrsmt` off, matching a config that installs and runs macOS 15 on that CPU |
-| `boot-logs-on-stick` | OpenCore writes its log, Apple's boot log and any macOS panic to the stick, so a PC that never reaches macOS can still report why |
-| `keep-boot-args` | the stick never overwrites the boot arguments of a machine that already runs macOS |
-| `nullmoth-boot-args`, `nullmoth-sip` | NVIDIA card in the driver's table: macOS 15, the driver's boot arguments, SIP `0x0A43` |
-| `nullmoth-installer-bar` | NVIDIA card: small BAR for the installer (`ResizeAppleGpuBars 0`, `ResizeGpuBars -1`) so its screen survives PCI setup; the Mac app restores the full BAR after install |
-
-## Tests
+## Installation
 
 ```bash
-python3 tests/corpus/fetch.py          # public Hardware Sniffer reports, pinned by commit
-python3 tests/run_corpus.py build      # build + rules + ocvalidate for every machine in the corpus
-python3 -m p1401.selftest && python3 -m p1401.guide --selftest && python3 -m p1401.apple --selftest \
-  && python3 -m p1401.usbwriter --selftest && python3 -m p1401.scan --selftest && python3 -m p1401.nullmoth --selftest
+cd ~/1401-linux
+./install.sh
 ```
 
-`loader/` is an experimental UEFI boot layer (Rust) tested in QEMU only. The app does not use it; sticks boot with
-OpenCore.
+This checks dependencies, installs the desktop entry (**1401 for Linux**) into your application menu, and links `1401-linux` in `~/.local/bin`.
 
-## Legal
+To run directly without installing:
 
-1401 is free of charge, forever, under the **PolyForm Noncommercial License 1.0.0** (`LICENSE`): use it, change it,
-share it, but nobody may sell it or use it to make money. Third-party parts keep their own licences (`NOTICE.md`).
-The NullMoth name and the moth logo belong to NullMoth Systems and are not licensed.
+```bash
+./run.sh
+```
+
+## Uninstall
+
+```bash
+cd ~/1401-linux
+./uninstall.sh          # interactive prompt for user data
+./uninstall.sh --purge  # also removes ~/.local/share/nullmoth-linux
+```
+
+## License
+
+Based on `nullmoth/1401` under the **PolyForm Noncommercial License 1.0.0** ([LICENSE](LICENSE)). Third-party components retain their respective licenses ([NOTICE.md](NOTICE.md)).
