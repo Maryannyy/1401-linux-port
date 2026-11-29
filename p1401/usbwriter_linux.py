@@ -183,6 +183,27 @@ def write_stick(device_path, efi_dir, recovery_dir=None, macos_version="", allow
             log("Downloading and verifying macOS recovery image (BaseSystem.dmg)...")
             apple.download(info, stage, progress=progress)
 
+        from . import usbwriter  # noqa: PLC0415
+        if usbwriter.needs_nullmoth(efi_dir):
+            from . import legacy, nullmoth  # noqa: PLC0415
+            cache = os.path.join(efi_dir, ".cache")
+            os.makedirs(cache, exist_ok=True)
+            older = legacy.read_marker(efi_dir)
+            log("Staging NullMoth NVIDIA driver package...")
+            if older:
+                legacy.stage(stage, cache, older, fetch=usbwriter._fetch)
+            else:
+                nullmoth.stage(stage, cache, fetch=usbwriter._fetch)
+            nullmoth.stage_firmware(stage, cache, fetch=usbwriter._fetch)
+            try:
+                log("Fetching 1401 Mac companion app (1401.app)...")
+                rel = nullmoth.latest_release()
+                if rel.get("mac"):
+                    nullmoth.update([cache, os.path.join(stage, "NullMoth")], {"mac": rel["mac"], "sigs": rel.get("sigs")}, fetch=usbwriter._fetch)
+            except Exception as exc:  # noqa: BLE001 - non-fatal if GitHub API is unreachable; README.txt explains manual install
+                log(f"Warning: could not fetch 1401 Mac app ({exc}); driver tarball is still on the stick.")
+        usbwriter.copy_finish_setup(stage)
+
         part = _partition_path(device_path)
         end_spec = "16384MiB" if size > PART_CAP else "100%"
         mounts_to_umount = [p for p, _ in _disk_mounts(dev)]
@@ -190,6 +211,7 @@ def write_stick(device_path, efi_dir, recovery_dir=None, macos_version="", allow
 
         log(f"Partitioning and formatting {device_path} (FAT32, label {LABEL})...")
         mnt = tempfile.mkdtemp(prefix="1401-usb-")
+        copy_nullmoth = f'if [ -d "{stage}/NullMoth" ]; then cp -r "{stage}/NullMoth" "{mnt}/"; fi; '
         script = (
             "set -e; "
             f"{umount_cmds} "
@@ -201,6 +223,7 @@ def write_stick(device_path, efi_dir, recovery_dir=None, macos_version="", allow
             f'mount "{part}" "{mnt}"; '
             f'cp -r "{stage}/EFI" "{mnt}/"; '
             f'cp -r "{stage}/com.apple.recovery.boot" "{mnt}/"; '
+            f"{copy_nullmoth}"
             'sync; '
             f'umount "{mnt}"; '
             f'rmdir "{mnt}"'
